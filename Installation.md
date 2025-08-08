@@ -1,0 +1,343 @@
+# 📦 Installation & Setup
+
+Get Laravel Draftable up and running in your Laravel application in minutes.
+
+## 📋 Requirements
+
+- **PHP 8.2+**
+- **Laravel 11.0+**
+- **MySQL 5.7+** / **PostgreSQL 10+** / **SQLite 3.8+**
+
+## 🚀 Installation Steps
+
+### 1. Install via Composer
+
+```bash
+composer require grazulex/laravel-draftable
+```
+
+> **💡 Auto-Discovery**: The service provider will be automatically registered thanks to Laravel's package auto-discovery.
+
+### 2. Publish and Run Migrations
+
+```bash
+# Publish the migration
+php artisan vendor:publish --tag="laravel-draftable-migrations"
+
+# Run the migration
+php artisan migrate
+```
+
+This creates the `drafts` table with the following structure:
+
+```php
+Schema::create('drafts', function (Blueprint $table) {
+    $table->id();
+    $table->morphs('draftable');        // Links to any model
+    $table->json('payload');            // Stores draft data
+    $table->unsignedBigInteger('version')->default(1);
+    $table->foreignId('created_by')->nullable()->constrained('users');
+    $table->timestamp('published_at')->nullable();
+    $table->timestamps();
+
+    // Performance indexes
+    $table->index(['version']);
+    $table->index(['published_at']);
+    $table->index(['created_by']);
+});
+```
+
+### 3. Publish Configuration (Optional)
+
+```bash
+php artisan vendor:publish --tag="laravel-draftable-config"
+```
+
+This creates `config/laravel-draftable.php` with the default configuration.
+
+## ⚙️ Configuration
+
+### Basic Configuration
+
+The `config/laravel-draftable.php` file contains all package settings:
+
+```php
+<?php
+
+return [
+    /*
+    |--------------------------------------------------------------------------
+    | Package Enabled
+    |--------------------------------------------------------------------------
+    |
+    | Determine if the Laravel Draftable package is enabled.
+    |
+    */
+    'enabled' => true,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Draft Table Name
+    |--------------------------------------------------------------------------
+    |
+    | The table name used to store drafts.
+    |
+    */
+    'table_name' => 'drafts',
+
+    /*
+    |--------------------------------------------------------------------------
+    | User Model
+    |--------------------------------------------------------------------------
+    |
+    | The model used for tracking who created drafts.
+    |
+    */
+    'user_model' => 'App\\Models\\User',
+
+    /*
+    |--------------------------------------------------------------------------
+    | Auto Save Draft
+    |--------------------------------------------------------------------------
+    |
+    | Automatically save a draft when a model is being saved.
+    |
+    */
+    'auto_save_draft' => false,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Auto Publish
+    |--------------------------------------------------------------------------
+    |
+    | Automatically publish the latest draft when certain conditions are met.
+    |
+    */
+    'auto_publish' => false,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Max Versions
+    |--------------------------------------------------------------------------
+    |
+    | Maximum number of draft versions to keep per model.
+    | Set to 0 for unlimited versions.
+    |
+    */
+    'max_versions' => 10,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cleanup Strategy
+    |--------------------------------------------------------------------------
+    |
+    | How to handle old drafts: 'delete', 'archive', or 'keep'.
+    |
+    */
+    'cleanup_strategy' => 'delete',
+
+    /*
+    |--------------------------------------------------------------------------
+    | Event Broadcasting
+    |--------------------------------------------------------------------------
+    |
+    | Enable/disable event broadcasting for draft operations.
+    |
+    */
+    'broadcast_events' => false,
+];
+```
+
+### Environment Variables
+
+You can also configure the package using environment variables:
+
+```env
+# .env
+DRAFTABLE_ENABLED=true
+DRAFTABLE_TABLE_NAME=drafts
+DRAFTABLE_MAX_VERSIONS=10
+DRAFTABLE_AUTO_SAVE=false
+DRAFTABLE_AUTO_PUBLISH=false
+```
+
+## 🔧 Model Setup
+
+### Add the HasDrafts Trait
+
+Add the `HasDrafts` trait to any model you want to make draftable:
+
+```php
+<?php
+
+use Illuminate\Database\Eloquent\Model;
+use Grazulex\LaravelDraftable\Traits\HasDrafts;
+
+class Post extends Model
+{
+    use HasDrafts;
+    
+    protected $fillable = [
+        'title', 
+        'content', 
+        'status', 
+        'published_at'
+    ];
+    
+    protected $casts = [
+        'published_at' => 'datetime',
+    ];
+}
+```
+
+### Configure Draftable Attributes (Optional)
+
+By default, all `$fillable` attributes are included in drafts. You can customize this:
+
+```php
+class Post extends Model
+{
+    use HasDrafts;
+    
+    protected $fillable = ['title', 'content', 'status', 'meta_data'];
+    
+    // Only these attributes will be saved in drafts
+    protected $draftable = ['title', 'content', 'status'];
+}
+```
+
+### Custom Auto-Save Logic (Optional)
+
+Control when drafts are automatically saved:
+
+```php
+class Post extends Model
+{
+    use HasDrafts;
+    
+    /**
+     * Determine if a draft should be auto-saved
+     */
+    public function shouldAutoSaveDraft(): bool
+    {
+        // Only auto-save for unpublished posts
+        return $this->status === 'draft';
+    }
+}
+```
+
+## 🧪 Testing the Installation
+
+Create a simple test to verify everything is working:
+
+```php
+<?php
+
+use App\Models\Post;
+
+// Create a test post
+$post = Post::create([
+    'title' => 'Test Post',
+    'content' => 'Original content',
+    'status' => 'draft'
+]);
+
+// Save a draft
+$post->title = 'Updated Test Post';
+$draft = $post->saveDraft();
+
+echo "Draft created with version: " . $draft->version;
+// Output: Draft created with version: 1
+
+// Check if model has drafts
+if ($post->hasDrafts()) {
+    echo "Model has " . $post->drafts()->count() . " draft(s)";
+}
+
+// Publish the draft
+$post->publishDraft();
+echo "Draft published successfully!";
+```
+
+## 🐛 Troubleshooting
+
+### Common Issues
+
+#### Migration Fails
+```bash
+# If you get foreign key constraint errors
+php artisan migrate:fresh
+```
+
+#### Service Provider Not Loaded
+```bash
+# Clear application cache
+php artisan config:clear
+php artisan cache:clear
+```
+
+#### Trait Not Found
+Make sure your model imports the correct namespace:
+```php
+use Grazulex\LaravelDraftable\Traits\HasDrafts;
+```
+
+### Database Specific Notes
+
+#### MySQL
+- Requires MySQL 5.7+ for JSON column support
+- Uses `utf8mb4` charset by default
+
+#### PostgreSQL  
+- Requires PostgreSQL 10+ for improved JSON support
+- Uses `jsonb` columns for better performance
+
+#### SQLite
+- Requires SQLite 3.8+ for JSON functions
+- Perfect for testing and development
+
+## ✅ Verification Checklist
+
+- [ ] Package installed via Composer
+- [ ] Migrations published and run
+- [ ] Configuration published (if needed)
+- [ ] `HasDrafts` trait added to models
+- [ ] Test draft creation works
+- [ ] Test draft publishing works
+
+## 🔗 Next Steps
+
+✅ **Installation Complete!** 
+
+Continue with:
+- [Getting Started Guide](Getting-Started) - Your first draft workflow
+- [Core Concepts](Concepts) - Understanding the system
+- [Examples](Examples) - Real-world implementations
+
+---
+
+**📚 Quick Navigation:** [Home](Home) • [Installation](Installation) • [Getting Started](Getting-Started) • [Concepts](Concepts) • [Commands](Commands) • [Examples](Examples) • [API Reference](API-Reference) • [Changelog](Changelog)
+composer require grazulex/laravel-draftable
+```
+
+## Service Provider
+
+The package will automatically register its service provider.
+
+## Configuration
+
+Publish the configuration file:
+
+```bash
+php artisan vendor:publish --tag="laravel-draftable-config"
+```
+
+This will create a `config/laravel-draftable.php` file where you can customize the package behavior.
+
+## Environment Variables
+
+You can configure the package using the following environment variables:
+
+```env
+laravel-draftable_ENABLED=true
+```

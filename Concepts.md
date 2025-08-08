@@ -1,0 +1,566 @@
+# Core Concepts
+
+# 📚 Core Concepts
+
+Understanding the fundamental concepts behind Laravel Draftable's architecture and how drafts, versions, and publishing workflows work together.
+
+## 🎯 Overview
+
+Laravel Draftable follows a simple but powerful philosophy: **every change should be tracked, every version should be restorable, and publishing should be intentional**. The system is built around four core concepts:
+
+1. **Drafts** - Saved states of your models
+2. **Versions** - Sequential numbering of changes  
+3. **Publishing** - Making drafts live
+4. **Restoration** - Going back to previous states
+
+## 📝 Draft Management
+
+### What is a Draft?
+
+A **draft** is a snapshot of your model's state at a specific point in time. Unlike traditional "draft" concepts where content is either published or not, Laravel Draftable treats every saved state as a draft version that can be managed independently.
+
+```php
+// Each save creates a new draft version
+$post = Post::create(['title' => 'Initial']);
+
+$post->title = 'Updated';
+$draft1 = $post->saveDraft(); // Version 1
+
+$post->title = 'Final';  
+$draft2 = $post->saveDraft(); // Version 2
+```
+
+### Draft Storage Structure
+
+Drafts are stored in a separate `drafts` table with this structure:
+
+```json
+{
+    "id": 1,
+    "draftable_type": "App\Models\Post",
+    "draftable_id": 123,
+    "payload": {
+        "title": "My Updated Title",
+        "content": "Updated content...",
+        "status": "draft"
+    },
+    "version": 2,
+    "created_by": 1,
+    "published_at": null,
+    "created_at": "2024-01-15 10:30:00",
+    "updated_at": "2024-01-15 10:30:00"
+}
+```
+
+### Draftable Attributes
+
+By default, all `$fillable` attributes are included in drafts. You can customize this:
+
+```php
+class Post extends Model
+{
+    use HasDrafts;
+    
+    protected $fillable = ['title', 'content', 'status', 'meta_data'];
+    
+    // Only these will be saved in drafts
+    protected $draftable = ['title', 'content', 'status'];
+}
+```
+
+## 🕒 Version Control
+
+### Sequential Versioning
+
+Every draft gets an auto-incrementing version number per model:
+
+```php
+$post = Post::create(['title' => 'Original']);
+
+$post->saveDraft(); // Version 1
+$post->saveDraft(); // Version 2  
+$post->saveDraft(); // Version 3
+
+echo $post->getCurrentVersion(); // 3
+```
+
+### Version Lifecycle
+
+Each version goes through these states:
+
+1. **Created** - Draft is saved
+2. **Unpublished** - Draft exists but isn't live
+3. **Published** - Draft is applied to the model
+4. **Archived** - Old draft (optional cleanup)
+
+```php
+$draft = $post->saveDraft();
+
+// Check states
+$draft->isUnpublished(); // true
+$draft->isPublished();   // false
+
+$post->publishDraft($draft);
+
+$draft->fresh()->isPublished(); // true
+```
+
+### Version Metadata
+
+Each draft includes rich metadata:
+
+```php
+$draft = $post->latestDraft();
+
+echo $draft->version;      // 3
+echo $draft->created_by;   // User ID who created it
+echo $draft->created_at;   // When it was created
+echo $draft->published_at; // When it was published (if ever)
+```
+
+## 🚀 Publishing Workflows
+
+### Manual Publishing
+
+The most common workflow - publish when ready:
+
+```php
+// Make changes
+$post->title = 'Ready for publication';
+$post->content = 'Finalized content';
+
+// Save as draft
+$draft = $post->saveDraft();
+
+// Review, approve, then publish
+$post->publishDraft($draft);
+```
+
+### Auto-Publishing
+
+Configure models to auto-publish under certain conditions:
+
+```php
+class Post extends Model
+{
+    use HasDrafts;
+    
+    public function shouldAutoSaveDraft(): bool
+    {
+        // Auto-save drafts for unpublished posts
+        return $this->status === 'draft';
+    }
+}
+
+// Enable in config
+'auto_publish' => true,
+```
+
+### Conditional Publishing
+
+Implement business logic for publishing:
+
+```php
+class Post extends Model 
+{
+    use HasDrafts;
+    
+    public function publishDraft(?Draft $draft = null): bool
+    {
+        // Custom validation before publishing
+        if (!$this->isReadyForPublication()) {
+            return false;
+        }
+        
+        return parent::publishDraft($draft);
+    }
+    
+    private function isReadyForPublication(): bool
+    {
+        return strlen($this->title) > 10 && 
+               strlen($this->content) > 100;
+    }
+}
+```
+
+## 🔍 Version Comparison
+
+### Diff Analysis
+
+Laravel Draftable provides powerful diff capabilities:
+
+```php
+use Grazulex\LaravelDraftable\Services\DraftDiff;
+
+$draftDiff = app(DraftDiff::class);
+
+$diff = $draftDiff->compare($oldDraft, $newDraft);
+
+// Results in structured format
+[
+    'title' => [
+        'type' => 'modified',
+        'old' => 'Original Title',
+        'new' => 'Updated Title'
+    ],
+    'content' => [
+        'type' => 'added', 
+        'old' => null,
+        'new' => 'New content here'
+    ],
+    'status' => [
+        'type' => 'removed',
+        'old' => 'published',
+        'new' => null
+    ]
+]
+```
+
+### Change Types
+
+The diff engine detects these change types:
+
+- **`modified`** - Field value changed
+- **`added`** - New field added
+- **`removed`** - Field was removed
+- **`unchanged`** - No change detected
+
+### Model Comparison
+
+Compare any two models directly:
+
+```php
+$model1 = Post::find(1);
+$model2 = Post::find(2);
+
+$diff = DraftDiff::compareModels($model1, $model2);
+```
+
+## ⏪ Restoration System
+
+### Version Restoration
+
+Go back to any previous version:
+
+```php
+// Restore to version 2
+$restored = $post->restoreVersion(2);
+
+if ($restored) {
+    echo "Successfully restored to version 2";
+}
+```
+
+### Restoration Process
+
+When you restore a version:
+
+1. The specified draft's payload is loaded
+2. The model is updated with that data
+3. A new draft is created (new version number)
+4. Events are fired for tracking
+
+```php
+// Before restoration: versions 1, 2, 3
+$post->restoreVersion(2);
+// After restoration: versions 1, 2, 3, 4 (where 4 = copy of 2)
+```
+
+### Smart Restoration
+
+Restoration creates a new version to maintain history:
+
+```php
+$post->getCurrentVersion(); // 3
+
+$post->restoreVersion(1);   
+$post->getCurrentVersion(); // 4 (new version with content from v1)
+
+// Version 1 still exists unchanged
+// Version 4 is a new draft with v1's content
+```
+
+## 📊 Events System
+
+### Available Events
+
+Laravel Draftable fires events throughout the lifecycle:
+
+```php
+use Grazulex\LaravelDraftable\Events\{
+    DraftCreated,
+    DraftPublished, 
+    VersionRestored
+};
+```
+
+### Event Payloads
+
+Each event includes rich context:
+
+```php
+// DraftCreated
+Event::listen(DraftCreated::class, function ($event) {
+    $event->draft;  // The created draft
+    $event->model;  // The parent model
+});
+
+// DraftPublished  
+Event::listen(DraftPublished::class, function ($event) {
+    $event->draft;  // The published draft
+    $event->model;  // The updated model
+});
+
+// VersionRestored
+Event::listen(VersionRestored::class, function ($event) {
+    $event->model;   // The restored model
+    $event->version; // Version number restored to
+    $event->draft;   // The new draft created
+});
+```
+
+### Event-Driven Workflows
+
+Build powerful workflows with events:
+
+```php
+Event::listen(DraftPublished::class, function ($event) {
+    // Update search index
+    SearchIndex::update($event->model);
+    
+    // Send notifications
+    Mail::to($event->model->author)
+        ->send(new PostPublishedMail($event->model));
+        
+    // Clear cache
+    Cache::forget("post.{$event->model->id}");
+});
+```
+
+## 🔧 Advanced Configuration
+
+### Cleanup Strategies
+
+Control how old drafts are handled:
+
+```php
+// config/laravel-draftable.php
+'max_versions' => 10,        // Keep last 10 versions
+'cleanup_strategy' => 'delete', // or 'archive', 'keep'
+```
+
+### Performance Optimization
+
+For high-volume applications:
+
+```php
+// Disable events for bulk operations
+config(['laravel-draftable.broadcast_events' => false]);
+
+// Use database transactions
+DB::transaction(function () {
+    $post->saveDraft();
+    $post->publishDraft();
+});
+```
+
+### Custom User Tracking
+
+Track who creates drafts:
+
+```php
+// Automatic (uses Auth::id())
+$post->saveDraft();
+
+// Manual user assignment
+$post->saveDraft([], $userId);
+
+// Custom logic in model
+class Post extends Model
+{
+    use HasDrafts;
+    
+    protected function getCurrentUserId(): ?int
+    {
+        return Auth::check() ? Auth::id() : null;
+    }
+}
+```
+
+## 🎭 Preview System
+
+### Non-Destructive Previews
+
+Preview drafts without applying changes:
+
+```php
+use Grazulex\LaravelDraftable\Services\DraftManager;
+
+$draftManager = app(DraftManager::class);
+
+// Get a preview model (doesn't modify original)
+$preview = $draftManager->previewDraft($post, $draft);
+
+echo $preview->title;   // Draft title
+echo $post->title;      // Original unchanged
+```
+
+### Preview Use Cases
+
+Perfect for:
+- **Admin interfaces** - Show changes before approval
+- **Content review** - Preview content in different states  
+- **A/B testing** - Compare different versions
+- **Rollback planning** - See what restoration would look like
+
+## 🛡️ Conflict Resolution
+
+### Detecting Conflicts
+
+Multiple unpublished drafts indicate conflicts:
+
+```php
+use Grazulex\LaravelDraftable\Services\DraftManager;
+
+$draftManager = app(DraftManager::class);
+
+if ($draftManager->hasConflicts($post)) {
+    echo "Multiple unpublished drafts found!";
+    
+    $conflicts = $post->unpublishedDrafts;
+    foreach ($conflicts as $draft) {
+        echo "Version {$draft->version} by User {$draft->created_by}";
+    }
+}
+```
+
+### Resolution Strategies
+
+Handle conflicts appropriately:
+
+```php
+// Strategy 1: Publish latest and archive others
+$latest = $post->latestDraft();
+$post->publishDraft($latest);
+
+// Strategy 2: Manual merge
+$draft1 = $post->drafts()->where('version', 5)->first();
+$draft2 = $post->drafts()->where('version', 6)->first();
+
+$mergedContent = $this->mergeContent($draft1->payload, $draft2->payload);
+$post->fill($mergedContent);
+$post->saveDraft(); // Creates new merged version
+
+// Strategy 3: User choice interface
+return view('admin.resolve-conflicts', compact('post', 'conflicts'));
+```
+
+## 🔍 Querying and Filtering
+
+### Advanced Queries
+
+Find drafts efficiently:
+
+```php
+// All drafts for a model
+$drafts = $post->drafts()->orderBy('version', 'desc')->get();
+
+// Published drafts only
+$published = $post->publishedDrafts;
+
+// Unpublished drafts only  
+$unpublished = $post->unpublishedDrafts;
+
+// Drafts by specific user
+$userDrafts = $post->drafts()
+    ->where('created_by', $userId)
+    ->get();
+
+// Drafts within date range
+$recentDrafts = $post->drafts()
+    ->where('created_at', '>=', now()->subDays(7))
+    ->get();
+```
+
+### Cross-Model Queries
+
+Find drafts across different models:
+
+```php
+// All unpublished drafts in the system
+$allUnpublished = Draft::unpublished()->get();
+
+// Drafts by specific user across all models
+$userDrafts = Draft::where('created_by', $userId)->get();
+
+// Recent drafts across all models
+$recentDrafts = Draft::where('created_at', '>=', now()->subHour())
+    ->with('draftable')
+    ->get();
+```
+
+## 📈 Performance Considerations
+
+### Database Optimization
+
+Optimize for your use case:
+
+```php
+// Index strategies (already included in migration)
+$table->index(['draftable_type', 'draftable_id']);
+$table->index(['version']);
+$table->index(['published_at']);
+$table->index(['created_by']);
+
+// Custom indexes for specific queries
+$table->index(['draftable_type', 'created_at']);
+$table->index(['created_by', 'published_at']);
+```
+
+### Memory Management
+
+For large payloads:
+
+```php
+// Limit payload size in model
+class Post extends Model
+{
+    use HasDrafts;
+    
+    public function getDraftPayload(array $additionalAttributes = []): array
+    {
+        $payload = parent::getDraftPayload($additionalAttributes);
+        
+        // Exclude large fields from drafts if needed
+        unset($payload['large_binary_field']);
+        
+        return $payload;
+    }
+}
+```
+
+### Cleanup Automation
+
+Automate old draft cleanup:
+
+```php
+// Schedule in app/Console/Kernel.php
+protected function schedule(Schedule $schedule)
+{
+    $schedule->command('draftable:clear-old --days=30')
+             ->daily()
+             ->withoutOverlapping();
+}
+```
+
+---
+
+## 🚀 Next Steps
+
+Now that you understand the core concepts:
+
+- [See Real Examples](Examples) - Complete implementation examples
+- [Explore Commands](Commands) - Powerful CLI tools
+- [API Reference](API-Reference) - Complete method documentation
+
+**📚 Quick Navigation:** [Home](Home) • [Installation](Installation) • [Getting Started](Getting-Started) • [Concepts](Concepts) • [Commands](Commands) • [Examples](Examples) • [API Reference](API-Reference) • [Changelog](Changelog)
