@@ -101,7 +101,7 @@ Each version goes through these states:
 1. **Created** - Draft is saved
 2. **Unpublished** - Draft exists but isn't live
 3. **Published** - Draft is applied to the model
-4. **Archived** - Old draft (optional cleanup)
+4. **Removed** - Old draft deleted by the `max_versions` limit or by `draftable:clear-old`
 
 ```php
 $draft = $post->saveDraft();
@@ -171,23 +171,36 @@ The rest of the draft is left untouched: the draft keeps its full payload and st
 
 ### Auto-Publishing
 
-Configure models to auto-publish under certain conditions:
+When `auto_publish` is enabled, every draft created by `saveDraft()` is published right away: its payload is applied to the model, the draft is marked as published and `DraftPublished` is dispatched. This also applies to the draft created by `restoreVersion()`.
+
+```php
+// config/laravel-draftable.php
+'auto_publish' => true,
+
+$draft = $post->saveDraft(['title' => 'Live now']);
+
+$draft->isPublished();   // true
+$post->fresh()->title;   // 'Live now'
+```
+
+Decide per model by overriding `shouldAutoPublishDraft()` (it returns the `auto_publish` setting by default):
 
 ```php
 class Post extends Model
 {
     use HasDrafts;
-    
-    public function shouldAutoSaveDraft(): bool
+
+    public function shouldAutoPublishDraft(): bool
     {
-        // Auto-save drafts for unpublished posts
-        return $this->status === 'draft';
+        // Only posts that are not under review go live immediately
+        return $this->status !== 'review';
     }
 }
-
-// Enable in config
-'auto_publish' => true,
 ```
+
+Combined with `auto_save_draft`, a single draft is created for each `save()` and it is published immediately.
+
+`DraftManager::autoPublishDrafts($model)` publishes the latest unpublished draft of a model when auto-publishing is enabled for it, which is useful for drafts created while the option was off.
 
 ### Conditional Publishing
 
@@ -378,17 +391,28 @@ Control how old drafts are handled:
 
 ```php
 // config/laravel-draftable.php
-'max_versions' => 10,        // Keep last 10 versions
-'cleanup_strategy' => 'delete', // or 'archive', 'keep'
+'max_versions' => 10, // After each saveDraft(), keep only the last 10 versions (0 = unlimited)
+
+'cleanup' => [
+    'enabled' => false,       // Run "draftable:clear-old --force" daily through the scheduler
+    'days_to_keep' => 90,     // Default --days value of draftable:clear-old
+    'keep_published' => true, // draftable:clear-old never deletes published drafts
+],
 ```
+
+`max_versions` is enforced every time a draft is saved: the oldest versions beyond the limit are deleted, whether or not they were published. `DraftManager::cleanupOldDrafts($model)` applies the same rule on demand.
 
 ### Performance Optimization
 
 For high-volume applications:
 
 ```php
-// Disable events for bulk operations
-config(['laravel-draftable.broadcast_events' => false]);
+// Disable specific events for bulk operations
+config([
+    'laravel-draftable.events.draft_created' => false,
+    'laravel-draftable.events.draft_published' => false,
+    'laravel-draftable.events.version_restored' => false,
+]);
 
 // Use database transactions
 DB::transaction(function () {
@@ -575,16 +599,24 @@ class Post extends Model
 
 ### Cleanup Automation
 
-Automate old draft cleanup:
+Automate old draft cleanup by enabling it in the configuration. The package then schedules `draftable:clear-old --force` daily, using `cleanup.days_to_keep` and `cleanup.keep_published` (the Laravel scheduler must be running):
 
 ```php
-// Schedule in app/Console/Kernel.php
-protected function schedule(Schedule $schedule)
-{
-    $schedule->command('draftable:clear-old --days=30')
-             ->daily()
-             ->withoutOverlapping();
-}
+// config/laravel-draftable.php
+'cleanup' => [
+    'enabled' => true,
+    'days_to_keep' => 30,
+    'keep_published' => true,
+],
+```
+
+Or schedule the command yourself for a custom frequency:
+
+```php
+// routes/console.php
+Schedule::command('draftable:clear-old --days=30 --force')
+    ->weekly()
+    ->withoutOverlapping();
 ```
 
 ---

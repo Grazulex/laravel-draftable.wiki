@@ -1117,9 +1117,13 @@ $post->save(); // Automatically creates a draft
 return [
     'table_name' => 'drafts',
     'auto_publish' => false,
-    'auto_save' => false,
+    'auto_save_draft' => false,
     'max_versions' => 50, // Keep only last 50 versions
-    'cleanup_days' => 90, // Auto-cleanup after 90 days
+    'cleanup' => [
+        'enabled' => true,        // Run draftable:clear-old daily
+        'days_to_keep' => 90,     // Delete drafts older than 90 days
+        'keep_published' => true,
+    ],
 ];
 ```
 

@@ -210,37 +210,44 @@ php artisan draftable:clear-old --dry-run
 
 # Dry run with specific criteria
 php artisan draftable:clear-old --days=30 --dry-run
-php artisan draftable:clear-old --model=Post --versions=5 --dry-run
 ```
 
 ### Basic Cleanup
 
 ```bash
-# Delete drafts older than 90 days (default)
+# Delete drafts older than cleanup.days_to_keep days (90 by default)
 php artisan draftable:clear-old
 
 # Delete drafts older than 30 days
 php artisan draftable:clear-old --days=30
 
-# Keep only last 5 versions per model
-php artisan draftable:clear-old --versions=5
-```
-
-### Advanced Options
-
-```bash
-# Clean specific model only
-php artisan draftable:clear-old --model=Post --days=30
-
-# Keep published drafts (only delete unpublished)
-php artisan draftable:clear-old --unpublished-only
-
 # Force without confirmation
 php artisan draftable:clear-old --force
-
-# Verbose output
-php artisan draftable:clear-old --verbose
 ```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--days=` | Delete drafts older than this number of days. Defaults to `cleanup.days_to_keep` (90). |
+| `--dry-run` | Show what would be deleted without deleting. |
+| `--force` | Delete without asking for confirmation (required for unattended runs). |
+
+### Configuration
+
+The command follows the `cleanup` settings of `config/laravel-draftable.php`:
+
+```php
+'cleanup' => [
+    'enabled' => false,       // Schedule "draftable:clear-old --force" daily
+    'days_to_keep' => 90,     // Default value of --days
+    'keep_published' => true, // Published drafts are never deleted
+],
+```
+
+With `keep_published` set to `true` (the default), only unpublished drafts are deleted. Set it to `false` to delete published drafts as well.
+
+To limit the number of versions per model, use the `max_versions` setting: it is enforced every time a draft is saved.
 
 ### Example Output
 
@@ -278,25 +285,20 @@ Run without --dry-run to perform cleanup.
 
 ### Production Scheduling
 
-Add to your scheduler for automatic cleanup:
+The simplest option is to set `cleanup.enabled` to `true`: the package then schedules `draftable:clear-old --force` daily (the Laravel scheduler must be running with `php artisan schedule:run`).
+
+For a custom frequency, leave `cleanup.enabled` to `false` and schedule the command yourself:
 
 ```php
-// app/Console/Kernel.php
-protected function schedule(Schedule $schedule)
-{
-    // Clean old drafts weekly
-    $schedule->command('draftable:clear-old --days=90 --force')
-             ->weekly()
-             ->sundays()
-             ->at('02:00')
-             ->withoutOverlapping()
-             ->emailOutputOnFailure('admin@yourapp.com');
-             
-    // More aggressive cleanup monthly
-    $schedule->command('draftable:clear-old --versions=10 --force')
-             ->monthly()
-             ->withoutOverlapping();
-}
+// routes/console.php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('draftable:clear-old --days=90 --force')
+    ->weekly()
+    ->sundays()
+    ->at('02:00')
+    ->withoutOverlapping()
+    ->emailOutputOnFailure('admin@yourapp.com');
 ```
 
 ### Backup Strategy

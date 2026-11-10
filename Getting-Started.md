@@ -357,11 +357,11 @@ Congratulations! You've successfully created your first draft workflow. Here's w
 
 **Events not firing?**
 - Make sure event listeners are registered
-- Check that the `broadcast_events` config is enabled if needed
+- Check that the event is not disabled in the `events` config (`draft_created`, `draft_published`, `version_restored`)
 
 **Performance concerns?**
-- Use the `max_versions` config to limit stored versions
-- Implement cleanup strategies for old drafts
+- Use the `max_versions` config to limit stored versions (enforced on each `saveDraft()`)
+- Enable `cleanup.enabled` to run `draftable:clear-old` daily
 - Consider indexing strategies for large datasets
 
 ---

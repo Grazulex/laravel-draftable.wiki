@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix: make draft version numbers safe under concurrency (#16)
 - Feature: support publishing selected draft fields (#15)
 
+## [v1.2.4] - 2026-11-09
+- Fix: wire up auto_publish, cleanup, events and max_versions configuration (#14)
+
 ## [1.0.0] - 2025-08-07 🎉 **PRODUCTION READY**
 
 ### 🎯 **MAJOR RELEASE - FULL FEATURE COMPLETE**

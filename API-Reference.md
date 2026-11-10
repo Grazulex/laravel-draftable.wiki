@@ -179,6 +179,16 @@ public function shouldAutoSaveDraft(): bool
 }
 ```
 
+##### `shouldAutoPublishDraft(): bool`
+Determine if a new draft should be published as soon as it is created. Returns the `auto_publish` setting by default.
+
+```php
+public function shouldAutoPublishDraft(): bool
+{
+    return $this->status !== 'review';
+}
+```
+
 ---
 
 ## 📄 Draft Model
@@ -325,7 +335,7 @@ $draftManager = app(DraftManager::class);
 ### Methods
 
 ##### `saveDraft($model, array $additionalAttributes = [], ?int $userId = null): Draft`
-Save a model's current state as a draft.
+Save a model's current state as a draft. Afterwards, versions beyond `max_versions` are deleted, `DraftCreated` is dispatched (unless `events.draft_created` is `false`) and, when `auto_publish` is enabled for the model, the new draft is published.
 
 **Parameters:**
 - `$model` (Model&HasDrafts) - The model to save as draft
@@ -375,7 +385,7 @@ $success = $draftManager->restoreVersion($post, 3);
 ```
 
 ##### `cleanupOldDrafts($model): int`
-Clean up old drafts based on configuration.
+Delete the oldest drafts of the model beyond the `max_versions` limit (does nothing when `max_versions` is `0`). Called automatically by `saveDraft()`.
 
 **Parameters:**
 - `$model` (Model&HasDrafts) - The model to clean up
@@ -416,7 +426,7 @@ if ($draftManager->hasConflicts($post)) {
 ```
 
 ##### `autoPublishDrafts($model): bool`
-Auto-publish drafts if configured to do so.
+Publish the latest draft of the model if it is unpublished and auto-publishing is enabled for the model (`shouldAutoPublishDraft()`, which reads `auto_publish` by default). `saveDraft()` already does this for each new draft; this method is useful for drafts created while the option was off.
 
 **Parameters:**
 - `$model` (Model&HasDrafts) - The model to auto-publish
@@ -601,22 +611,32 @@ Automatically save drafts when models are saved.
 ##### `auto_publish`
 **Type:** `bool`  
 **Default:** `false`  
-Automatically publish drafts under certain conditions.
+Publish every draft created by `saveDraft()` (including the draft created by `restoreVersion()`) immediately. Can be overridden per model with `shouldAutoPublishDraft()`.
 
 ##### `max_versions`
 **Type:** `int`  
 **Default:** `10`  
-Maximum number of draft versions to keep per model. Set to `0` for unlimited.
+Maximum number of draft versions to keep per model. Enforced after each `saveDraft()`: the oldest versions beyond the limit are deleted. Set to `0` for unlimited.
 
-##### `cleanup_strategy`
-**Type:** `string`  
-**Default:** `'delete'`  
-How to handle old drafts: `'delete'`, `'archive'`, or `'keep'`.
+##### `events`
+**Type:** `array<string, bool>`  
+**Default:** `['draft_created' => true, 'draft_published' => true, 'version_restored' => true]`  
+Enable or disable the dispatch of `DraftCreated`, `DraftPublished` and `VersionRestored`.
 
-##### `broadcast_events`
+##### `cleanup.enabled`
 **Type:** `bool`  
 **Default:** `false`  
-Enable event broadcasting for draft operations.
+Schedule `draftable:clear-old --force` daily through the Laravel scheduler.
+
+##### `cleanup.days_to_keep`
+**Type:** `int`  
+**Default:** `90`  
+Default value of the `--days` option of `draftable:clear-old`.
+
+##### `cleanup.keep_published`
+**Type:** `bool`  
+**Default:** `true`  
+When `true`, `draftable:clear-old` never deletes published drafts.
 
 ---
 
@@ -971,8 +991,8 @@ public function compareWithDraft(Model $model, Draft $draft): array
 #### Maintenance
 
 ```php
-// Clean up old drafts
-public function cleanupOldDrafts(int $daysOld = 90): int
+// Delete versions beyond max_versions for a model
+public function cleanupOldDrafts($model): int
 
 // Delete specific draft
 public function deleteDraft(Draft $draft): bool
@@ -1073,20 +1093,36 @@ protected $listen = [
 ```php
 // config/laravel-draftable.php
 return [
+    'enabled' => true,
+
     // Table name for storing drafts
     'table_name' => 'drafts',
-    
-    // Automatically publish drafts when created
+
+    // Model used for tracking who created drafts
+    'user_model' => 'App\\Models\\User',
+
+    // Automatically save a draft when the model is saved
+    'auto_save_draft' => false,
+
+    // Publish each draft as soon as saveDraft() creates it
     'auto_publish' => false,
-    
-    // Automatically save drafts on model updates
-    'auto_save' => false,
-    
-    // Maximum versions to keep per model (0 = unlimited)
-    'max_versions' => 0,
-    
-    // Days after which to cleanup old drafts (0 = never)
-    'cleanup_days' => 0,
+
+    // Versions kept per model after each saveDraft() (0 = unlimited)
+    'max_versions' => 10,
+
+    // Dispatch of each package event
+    'events' => [
+        'draft_created' => true,
+        'draft_published' => true,
+        'version_restored' => true,
+    ],
+
+    // Settings of the draftable:clear-old command
+    'cleanup' => [
+        'enabled' => false,       // Schedule "draftable:clear-old --force" daily
+        'days_to_keep' => 90,     // Default --days value
+        'keep_published' => true, // Never delete published drafts
+    ],
 ];
 ```
 
@@ -1131,14 +1167,14 @@ laravel-draftable:diff
     {--format=table : Output format (table/json/yaml)}
 ```
 
-### laravel-draftable:clear-old
+### draftable:clear-old
 
-Clean up old drafts.
+Clean up old drafts. Published drafts are kept unless `cleanup.keep_published` is `false`.
 
 ```php
 // Command signature
-laravel-draftable:clear-old
-    {--days=90 : Delete drafts older than X days}
+draftable:clear-old
+    {--days= : Delete drafts older than X days (defaults to cleanup.days_to_keep, 90)}
     {--dry-run : Show what would be deleted without deleting}
     {--force : Skip confirmation prompt}
 ```

@@ -129,7 +129,8 @@ return [
     | Auto Publish
     |--------------------------------------------------------------------------
     |
-    | Automatically publish the latest draft when certain conditions are met.
+    | Publish each new draft immediately after saveDraft() creates it.
+    | Can be overridden per model with shouldAutoPublishDraft().
     |
     */
     'auto_publish' => false,
@@ -139,7 +140,8 @@ return [
     | Max Versions
     |--------------------------------------------------------------------------
     |
-    | Maximum number of draft versions to keep per model.
+    | Maximum number of draft versions to keep per model. Each time a draft
+    | is saved, the oldest versions beyond this limit are deleted.
     | Set to 0 for unlimited versions.
     |
     */
@@ -147,37 +149,58 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Cleanup Strategy
+    | Events
     |--------------------------------------------------------------------------
     |
-    | How to handle old drafts: 'delete', 'archive', or 'keep'.
+    | Enable or disable the dispatch of specific events.
     |
     */
-    'cleanup_strategy' => 'delete',
+    'events' => [
+        'draft_created' => true,
+        'draft_published' => true,
+        'version_restored' => true,
+    ],
 
     /*
     |--------------------------------------------------------------------------
-    | Event Broadcasting
+    | Cleanup Settings
     |--------------------------------------------------------------------------
     |
-    | Enable/disable event broadcasting for draft operations.
+    | Settings used by the "draftable:clear-old" command.
     |
     */
-    'broadcast_events' => false,
+    'cleanup' => [
+        'enabled' => false,       // Schedule "draftable:clear-old --force" daily
+        'days_to_keep' => 90,     // Default value of the --days option
+        'keep_published' => true, // Never delete published drafts
+    ],
 ];
 ```
 
+### Option Reference
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `auto_save_draft` | `false` | A draft is saved every time the model is saved (override with `shouldAutoSaveDraft()`). |
+| `auto_publish` | `false` | Every draft created by `saveDraft()` (including the one created by `restoreVersion()`) is published immediately: its payload is applied to the model and it is marked as published (override with `shouldAutoPublishDraft()`). |
+| `max_versions` | `10` | After each `saveDraft()`, only the latest N versions of the model are kept; older ones are deleted. `0` keeps every version. |
+| `events.draft_created` | `true` | Dispatch `DraftCreated`. |
+| `events.draft_published` | `true` | Dispatch `DraftPublished`. |
+| `events.version_restored` | `true` | Dispatch `VersionRestored`. |
+| `cleanup.enabled` | `false` | Registers `draftable:clear-old --force` in the Laravel scheduler, once a day. The scheduler (`php artisan schedule:run`) must be running. |
+| `cleanup.days_to_keep` | `90` | Default value of the `--days` option of `draftable:clear-old`. |
+| `cleanup.keep_published` | `true` | `draftable:clear-old` never deletes drafts that have been published. |
+
+> ⚠️ `max_versions` defaults to `10`: models that already have more than 10 drafts lose their oldest versions the next time a draft is saved. Set it to `0` before upgrading if you want to keep the full history.
+
 ### Environment Variables
 
-You can also configure the package using environment variables:
+The package configuration does not read environment variables by itself. If you need per-environment values, publish the configuration file and use `env()` in it:
 
-```env
-# .env
-DRAFTABLE_ENABLED=true
-DRAFTABLE_TABLE_NAME=drafts
-DRAFTABLE_MAX_VERSIONS=10
-DRAFTABLE_AUTO_SAVE=false
-DRAFTABLE_AUTO_PUBLISH=false
+```php
+// config/laravel-draftable.php
+'max_versions' => (int) env('DRAFTABLE_MAX_VERSIONS', 10),
+'auto_publish' => (bool) env('DRAFTABLE_AUTO_PUBLISH', false),
 ```
 
 ## 🔧 Model Setup
