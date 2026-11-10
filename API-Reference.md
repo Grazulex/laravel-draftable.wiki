@@ -69,13 +69,16 @@ $draft = $post->saveDraft(['notes' => 'Work in progress']);
 $draft = $post->saveDraft([], $userId);
 ```
 
-##### `publishDraft(?Draft $draft = null): bool`
+##### `publishDraft(?Draft $draft = null, ?array $fields = null): bool`
 Publish a draft by applying it to the model.
 
 **Parameters:**
 - `$draft` (Draft|null) - Specific draft to publish (defaults to latest)
+- `$fields` (string[]|null) - Only apply these payload fields (defaults to the whole payload)
 
-**Returns:** `bool` - Success status
+**Returns:** `bool` - Success status (`false` when there is no draft or it is already published)
+
+**Throws:** `InvalidArgumentException` - When `$fields` is empty or names a field missing from the draft payload
 
 ```php
 // Publish latest draft
@@ -84,7 +87,16 @@ $success = $post->publishDraft();
 // Publish specific draft
 $draft = $post->drafts()->where('version', 2)->first();
 $success = $post->publishDraft($draft);
+
+// Publish only the title of the latest draft
+$success = $post->publishDraft(fields: ['title']);
 ```
+
+**Partial publication:** when `$fields` is given, only those fields are applied to the model. The rest of the draft is kept as is:
+
+- the draft keeps its full payload and stays **unpublished**, so the remaining fields can be published later (`publishDraft($draft)` or another `publishDraft($draft, fields: [...])`);
+- a `DraftPartiallyPublished` event is dispatched instead of `DraftPublished`;
+- when the given fields cover the whole payload, the call behaves like a full publication: the draft is marked as published and `DraftPublished` is dispatched.
 
 ##### `restoreVersion(int $versionId): bool`
 Restore the model to a previous version.
@@ -273,6 +285,8 @@ Get the next version number for a model.
 $nextVersion = Draft::getNextVersionFor($post); // Returns 1, 2, 3, etc.
 ```
 
+> The value is computed from the highest existing version and is not reserved. Two concurrent callers can get the same number; the unique index on `(draftable_type, draftable_id, version)` rejects the second insert. Use `saveDraft()`, which retries on that conflict, instead of creating drafts by hand with this number.
+
 ### Query Scopes
 
 ##### `published()`
@@ -320,23 +334,31 @@ Save a model's current state as a draft.
 
 **Returns:** `Draft` - The created draft
 
+**Throws:** `Illuminate\Database\UniqueConstraintViolationException` - When no free version number is found after 5 attempts (concurrent saves of the same model)
+
+The draft gets the next version number of the model. If a concurrent save takes that number first, the insert is retried with a new number. Each attempt runs in its own transaction (a savepoint inside an existing transaction).
+
 ```php
 $draft = $draftManager->saveDraft($post);
 $draft = $draftManager->saveDraft($post, ['notes' => 'WIP'], $userId);
 ```
 
-##### `publishDraft($model, ?Draft $draft = null): bool`
+##### `publishDraft($model, ?Draft $draft = null, ?array $fields = null): bool`
 Publish a draft by applying it to the model.
 
 **Parameters:**
 - `$model` (Model&HasDrafts) - The model to publish
 - `$draft` (Draft|null) - Specific draft to publish (defaults to latest)
+- `$fields` (string[]|null) - Only apply these payload fields; the draft stays unpublished unless they cover its whole payload (see `HasDrafts::publishDraft()`)
 
 **Returns:** `bool` - Success status
+
+**Throws:** `InvalidArgumentException` - When `$fields` is empty or names a field missing from the draft payload
 
 ```php
 $success = $draftManager->publishDraft($post);
 $success = $draftManager->publishDraft($post, $specificDraft);
+$success = $draftManager->publishDraft($post, $specificDraft, ['title']);
 ```
 
 ##### `restoreVersion($model, int $versionId): bool`
@@ -520,6 +542,20 @@ Event::listen(DraftPublished::class, function (DraftPublished $event) {
 });
 ```
 
+### DraftPartiallyPublished
+
+Fired when only some fields of a draft are published with `publishDraft($draft, fields: [...])`. The draft stays unpublished. Can be disabled with the `events.draft_partially_published` configuration key.
+
+```php
+use Grazulex\LaravelDraftable\Events\DraftPartiallyPublished;
+
+Event::listen(DraftPartiallyPublished::class, function (DraftPartiallyPublished $event) {
+    $draft = $event->draft;   // The draft, still unpublished
+    $model = $event->model;   // The updated parent model
+    $fields = $event->fields; // The fields applied to the model, e.g. ['title']
+});
+```
+
 ### VersionRestored
 
 Fired when a version is restored.
@@ -690,6 +726,7 @@ CREATE TABLE `drafts` (
   KEY `drafts_version_index` (`version`),
   KEY `drafts_published_at_index` (`published_at`),
   KEY `drafts_created_by_index` (`created_by`),
+  UNIQUE KEY `drafts_draftable_version_unique` (`draftable_type`,`draftable_id`,`version`),
   CONSTRAINT `drafts_created_by_foreign` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`)
 );
 ```
@@ -971,6 +1008,23 @@ class DraftPublished
 {
     public function __construct(
         public Draft $draft
+    ) {}
+}
+```
+
+### DraftPartiallyPublished
+
+Fired when only some fields of a draft are published. The draft stays unpublished.
+
+```php
+use Grazulex\LaravelDraftable\Events\DraftPartiallyPublished;
+
+class DraftPartiallyPublished
+{
+    public function __construct(
+        public Draft $draft,
+        public Model $model,
+        public array $fields
     ) {}
 }
 ```

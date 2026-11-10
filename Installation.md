@@ -47,6 +47,25 @@ Schema::create('drafts', function (Blueprint $table) {
 });
 ```
 
+A second migration adds a unique index on `(draftable_type, draftable_id, version)`, so two drafts of the same model can never share a version number, even when they are saved at the same time:
+
+```php
+$table->unique(['draftable_type', 'draftable_id', 'version'], 'drafts_draftable_version_unique');
+```
+
+#### Upgrading from an earlier release
+
+Publish the migrations again and run them. Files you already published are kept; only the new migration is added:
+
+```bash
+php artisan vendor:publish --tag="laravel-draftable-migrations"
+php artisan migrate
+```
+
+If your table already holds duplicate versions for a model (possible with concurrent saves on earlier releases), the migration renumbers them before adding the index. Drafts of an affected model are ordered by version, then by id, and each duplicate gets the next free number (for example `1, 2, 2, 5` becomes `1, 2, 3, 5`). Models without duplicates are not touched.
+
+The migration uses the `table_name` configured in `config/laravel-draftable.php` (default `drafts`). It skips the work when the index already exists, and its rollback does nothing if the index is gone, so running or rolling it back twice is harmless.
+
 ### 3. Publish Configuration (Optional)
 
 ```bash

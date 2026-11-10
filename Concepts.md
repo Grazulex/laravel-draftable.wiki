@@ -84,6 +84,16 @@ $post->saveDraft(); // Version 3
 echo $post->getCurrentVersion(); // 3
 ```
 
+### Concurrent Saves
+
+Version numbers stay unique even when two requests save a draft of the same model at the same time:
+
+- A unique index on `(draftable_type, draftable_id, version)` makes the database reject a second draft with an existing version number.
+- When `saveDraft()` hits that conflict, it computes the next version again and retries the insert, up to 5 attempts. Each attempt runs in its own transaction (a savepoint when called inside your own transaction), so a rejected insert does not break the surrounding transaction.
+- If every attempt conflicts, the `Illuminate\Database\UniqueConstraintViolationException` is thrown and no draft is saved.
+
+Version numbers are unique and increasing, but not guaranteed to be gapless: a number freed by deleting a draft is not reused unless it was the highest one.
+
 ### Version Lifecycle
 
 Each version goes through these states:
@@ -135,6 +145,29 @@ $draft = $post->saveDraft();
 // Review, approve, then publish
 $post->publishDraft($draft);
 ```
+
+### Partial Publishing
+
+Publish the validated fields of a draft while the others are still in progress:
+
+```php
+$draft = $post->saveDraft([
+    'title' => 'Validated title',
+    'content' => 'Still being written...',
+]);
+
+// Only the title goes live
+$post->publishDraft($draft, fields: ['title']);
+
+$post->fresh()->title;           // 'Validated title'
+$draft->fresh()->isPublished();  // false - the content is still pending
+
+// Later, publish the rest
+$post->publishDraft($draft);
+$draft->fresh()->isPublished();  // true
+```
+
+The rest of the draft is left untouched: the draft keeps its full payload and stays unpublished, so it can still be reviewed, compared, restored or published later. It is marked as published only when the selected fields cover its whole payload. A partial publication dispatches `DraftPartiallyPublished` (with the list of published fields) instead of `DraftPublished`. Naming a field that is not in the draft payload, or passing an empty list, throws an `InvalidArgumentException`.
 
 ### Auto-Publishing
 
@@ -511,6 +544,7 @@ $table->index(['draftable_type', 'draftable_id']);
 $table->index(['version']);
 $table->index(['published_at']);
 $table->index(['created_by']);
+$table->unique(['draftable_type', 'draftable_id', 'version'], 'drafts_draftable_version_unique');
 
 // Custom indexes for specific queries
 $table->index(['draftable_type', 'created_at']);
