@@ -5,6 +5,10 @@ All notable changes to laravel-draftable will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.4.0] - 2026-11-21
+- Feature: authorize draft actions through Gate and policies (#17)
+- Feature: schedule draft publication with publish_at (#19)
+
 ## [v1.3.0] - 2026-11-10
 - Fix: make draft version numbers safe under concurrency (#16)
 - Feature: support publishing selected draft fields (#15)

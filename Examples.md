@@ -1184,33 +1184,69 @@ php artisan laravel-draftable:clear-old --days=180 --force
 
 ### Laravel Policies Integration
 
+Enable authorization so the package checks the policy itself:
+
 ```php
-// Create a policy
+// config/laravel-draftable.php
+'authorization' => [
+    'enabled' => true,
+    'abilities' => [
+        'save_draft' => 'saveDraft',
+        'publish_draft' => 'publishDraft',
+        'restore_version' => 'restoreVersion',
+    ],
+],
+```
+
+```php
+use Grazulex\LaravelDraftable\Models\Draft;
+
 class PostPolicy
 {
-    public function publishDraft(User $user, Post $post): bool
-    {
-        return $user->isEditor() || $user->id === $post->user_id;
-    }
-    
-    public function viewDrafts(User $user, Post $post): bool
+    public function saveDraft(User $user, Post $post): bool
     {
         return $user->canManageContent() || $user->id === $post->user_id;
     }
+
+    public function publishDraft(User $user, Post $post, ?Draft $draft): bool
+    {
+        return $user->isEditor() || $user->id === $post->user_id;
+    }
+
+    public function restoreVersion(User $user, Post $post, int $version): bool
+    {
+        return $user->isEditor();
+    }
 }
 
-// In your controller
+// In your controller: no explicit authorize() call needed
 class PostController extends Controller
 {
     public function publishDraft(Post $post)
     {
-        $this->authorize('publishDraft', $post);
-        
+        // Throws AuthorizationException (403) when the policy denies it
         $post->publishDraft();
-        
+
         return response()->json(['message' => 'Draft published successfully']);
     }
 }
+```
+
+Abilities can also be plain Gate definitions with custom names:
+
+```php
+// config/laravel-draftable.php
+'authorization' => [
+    'enabled' => true,
+    'abilities' => [
+        'save_draft' => null,              // no check
+        'publish_draft' => 'publish-content',
+        'restore_version' => 'publish-content',
+    ],
+],
+
+// AppServiceProvider::boot()
+Gate::define('publish-content', fn (User $user) => $user->isEditor());
 ```
 
 ## 🎯 Advanced Use Cases

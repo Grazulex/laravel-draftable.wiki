@@ -58,6 +58,8 @@ Save the current model state as a draft.
 
 **Returns:** `Draft` - The created draft instance
 
+**Throws:** `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `authorization.abilities.save_draft` ability is denied
+
 ```php
 // Basic usage
 $draft = $post->saveDraft();
@@ -78,7 +80,9 @@ Publish a draft by applying it to the model.
 
 **Returns:** `bool` - Success status (`false` when there is no draft or it is already published)
 
-**Throws:** `InvalidArgumentException` - When `$fields` is empty or names a field missing from the draft payload
+**Throws:**
+- `InvalidArgumentException` - When `$fields` is empty or names a field missing from the draft payload
+- `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `authorization.abilities.publish_draft` ability is denied
 
 ```php
 // Publish latest draft
@@ -98,6 +102,50 @@ $success = $post->publishDraft(fields: ['title']);
 - a `DraftPartiallyPublished` event is dispatched instead of `DraftPublished`;
 - when the given fields cover the whole payload, the call behaves like a full publication: the draft is marked as published and `DraftPublished` is dispatched.
 
+##### `scheduleDraft(DateTimeInterface $publishAt, ?Draft $draft = null): Draft`
+Schedule the publication of a draft at the given date. The draft is published by the `draftable:publish-scheduled` command (or the `PublishScheduledDrafts` job) once the date is reached. See [Scheduled publication](#scheduled-publication).
+
+**Parameters:**
+- `$publishAt` (DateTimeInterface) - Publication date, stored in the application timezone. A past date is published on the next run.
+- `$draft` (Draft|null) - Specific draft to schedule (defaults to latest)
+
+**Returns:** `Draft` - The scheduled draft
+
+**Throws:**
+- `InvalidArgumentException` - When there is no draft, the draft is already published or belongs to another model
+- `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `authorization.abilities.publish_draft` ability is denied
+
+```php
+// Publish the latest draft tomorrow at 8:00
+$post->scheduleDraft(now()->addDay()->setTime(8, 0));
+
+// Schedule a specific draft
+$post->scheduleDraft(Carbon::parse('2026-12-01 09:00'), $draft);
+```
+
+Scheduling an already scheduled draft replaces its date.
+
+##### `unscheduleDraft(?Draft $draft = null): int`
+Cancel the scheduled publication of the given draft, or of every scheduled draft of the model when none is given.
+
+**Returns:** `int` - Number of drafts unscheduled
+
+**Throws:**
+- `InvalidArgumentException` - When the draft belongs to another model
+- `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `authorization.abilities.publish_draft` ability is denied
+
+```php
+$post->unscheduleDraft($draft); // 1, or 0 when it was not scheduled
+$post->unscheduleDraft();       // Unschedule all drafts of the post
+```
+
+##### `scheduledDrafts(): MorphMany`
+Get the unpublished drafts that have a scheduled publication date.
+
+```php
+$upcoming = $post->scheduledDrafts()->get();
+```
+
 ##### `restoreVersion(int $versionId): bool`
 Restore the model to a previous version.
 
@@ -105,6 +153,8 @@ Restore the model to a previous version.
 - `$versionId` (int) - Version number to restore to
 
 **Returns:** `bool` - Success status
+
+**Throws:** `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `authorization.abilities.restore_version` ability is denied
 
 ```php
 $success = $post->restoreVersion(3);
@@ -210,6 +260,7 @@ use Grazulex\LaravelDraftable\Models\Draft;
 | `version` | `int` | Version number |
 | `created_by` | `int\|null` | User who created the draft |
 | `published_at` | `Carbon\|null` | When the draft was published |
+| `publish_at` | `Carbon\|null` | When the draft is scheduled to be published (kept after the publication) |
 | `created_at` | `Carbon` | When the draft was created |
 | `updated_at` | `Carbon` | When the draft was last updated |
 
@@ -246,6 +297,22 @@ Check if this draft is unpublished.
 if ($draft->isUnpublished()) {
     echo "This draft is not yet published";
 }
+```
+
+##### `isScheduled(): bool`
+Check if this draft is unpublished and has a scheduled publication date.
+
+```php
+if ($draft->isScheduled()) {
+    echo "Published on {$draft->publish_at}";
+}
+```
+
+##### `isDueForPublication(?DateTimeInterface $now = null): bool`
+Check if this draft is scheduled and its publication date is reached (at `$now`, defaults to the current time).
+
+```php
+$draft->isDueForPublication();
 ```
 
 ##### `markAsPublished(): bool`
@@ -320,6 +387,20 @@ Filter by specific version number.
 $specificVersion = Draft::version(2)->get();
 ```
 
+##### `scheduled()`
+Filter to unpublished drafts with a scheduled publication date.
+
+```php
+$scheduled = Draft::scheduled()->orderBy('publish_at')->get();
+```
+
+##### `dueForPublication(?DateTimeInterface $now = null)`
+Filter to scheduled drafts whose publication date is reached.
+
+```php
+$due = Draft::dueForPublication()->count();
+```
+
 ---
 
 ## 🔧 DraftManager Service
@@ -344,7 +425,9 @@ Save a model's current state as a draft. Afterwards, versions beyond `max_versio
 
 **Returns:** `Draft` - The created draft
 
-**Throws:** `Illuminate\Database\UniqueConstraintViolationException` - When no free version number is found after 5 attempts (concurrent saves of the same model)
+**Throws:**
+- `Illuminate\Database\UniqueConstraintViolationException` - When no free version number is found after 5 attempts (concurrent saves of the same model)
+- `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `save_draft` ability is denied (checked before anything is written)
 
 The draft gets the next version number of the model. If a concurrent save takes that number first, the insert is retried with a new number. Each attempt runs in its own transaction (a savepoint inside an existing transaction).
 
@@ -363,7 +446,9 @@ Publish a draft by applying it to the model.
 
 **Returns:** `bool` - Success status
 
-**Throws:** `InvalidArgumentException` - When `$fields` is empty or names a field missing from the draft payload
+**Throws:**
+- `InvalidArgumentException` - When `$fields` is empty or names a field missing from the draft payload
+- `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `publish_draft` ability is denied
 
 ```php
 $success = $draftManager->publishDraft($post);
@@ -380,9 +465,37 @@ Restore a model to a previous version.
 
 **Returns:** `bool` - Success status
 
+**Throws:** `Illuminate\Auth\Access\AuthorizationException` - When [authorization](#authorization) is enabled and the `restore_version` ability is denied. The draft created by the restoration does not need the `save_draft` ability.
+
 ```php
 $success = $draftManager->restoreVersion($post, 3);
 ```
+
+##### `scheduleDraft($model, DateTimeInterface $publishAt, ?Draft $draft = null): Draft`
+Schedule the publication of a draft (defaults to the latest). Same behavior as `HasDrafts::scheduleDraft()`; checks the `publish_draft` ability.
+
+```php
+$draft = $draftManager->scheduleDraft($post, now()->addDay());
+```
+
+##### `unscheduleDraft($model, ?Draft $draft = null): int`
+Cancel the scheduled publication of a draft, or of every scheduled draft of the model. Same behavior as `HasDrafts::unscheduleDraft()`; checks the `publish_draft` ability.
+
+##### `publishScheduledDrafts(?DateTimeInterface $now = null): int`
+Publish every scheduled draft whose date is reached, in the order of their date. Used by the `draftable:publish-scheduled` command and the `PublishScheduledDrafts` job.
+
+**Returns:** `int` - Number of drafts published
+
+This is a system operation: no ability is checked. Drafts whose model no longer exists are skipped; a draft that fails with an exception is reported (`report()`) and skipped, so it does not block the others.
+
+```php
+$published = $draftManager->publishScheduledDrafts();
+```
+
+##### `publishScheduledDraft(Draft $draft, ?DateTimeInterface $now = null): bool`
+Publish one scheduled draft if its date is reached. The draft is reloaded and locked (`lockForUpdate`) in a transaction first, so concurrent workers publish it only once. The given instance is refreshed on success.
+
+**Returns:** `bool` - `false` when the draft is not due, already published, or its model is missing
 
 ##### `cleanupOldDrafts($model): int`
 Delete the oldest drafts of the model beyond the `max_versions` limit (does nothing when `max_versions` is `0`). Called automatically by `saveDraft()`.
@@ -566,6 +679,19 @@ Event::listen(DraftPartiallyPublished::class, function (DraftPartiallyPublished 
 });
 ```
 
+### ScheduledDraftPublished
+
+Fired when a draft is published at its scheduled date by `publishScheduledDrafts()` (the `draftable:publish-scheduled` command or the `PublishScheduledDrafts` job), right after `DraftPublished`. Can be disabled with the `events.scheduled_draft_published` configuration key.
+
+```php
+use Grazulex\LaravelDraftable\Events\ScheduledDraftPublished;
+
+Event::listen(ScheduledDraftPublished::class, function (ScheduledDraftPublished $event) {
+    $draft = $event->draft;  // The published Draft model ($draft->publish_at holds the scheduled date)
+    $model = $event->model;  // The updated parent model
+});
+```
+
 ### VersionRestored
 
 Fired when a version is restored.
@@ -620,8 +746,13 @@ Maximum number of draft versions to keep per model. Enforced after each `saveDra
 
 ##### `events`
 **Type:** `array<string, bool>`  
-**Default:** `['draft_created' => true, 'draft_published' => true, 'version_restored' => true]`  
-Enable or disable the dispatch of `DraftCreated`, `DraftPublished` and `VersionRestored`.
+**Default:** `['draft_created' => true, 'draft_published' => true, 'draft_partially_published' => true, 'scheduled_draft_published' => true, 'version_restored' => true]`  
+Enable or disable the dispatch of `DraftCreated`, `DraftPublished`, `DraftPartiallyPublished`, `ScheduledDraftPublished` and `VersionRestored`.
+
+##### `scheduled_publication.enabled`
+**Type:** `bool`  
+**Default:** `false`  
+Schedule `draftable:publish-scheduled` every minute (without overlapping) through the Laravel scheduler. See [Scheduled publication](#scheduled-publication).
 
 ##### `cleanup.enabled`
 **Type:** `bool`  
@@ -637,6 +768,71 @@ Default value of the `--days` option of `draftable:clear-old`.
 **Type:** `bool`  
 **Default:** `true`  
 When `true`, `draftable:clear-old` never deletes published drafts.
+
+##### `authorization.enabled`
+**Type:** `bool`  
+**Default:** `false`  
+Check a Gate ability for the current user before `saveDraft()`, `publishDraft()` and `restoreVersion()` (on the model and on `DraftManager`). See [Authorization](#authorization).
+
+##### `authorization.abilities`
+**Type:** `array<string, string|null>`  
+**Default:** `['save_draft' => 'saveDraft', 'publish_draft' => 'publishDraft', 'restore_version' => 'restoreVersion']`  
+Ability checked for each action. Set an entry to `null` to skip the check for that action.
+
+### Authorization
+
+When `authorization.enabled` is `true`, each action calls `Gate::authorize()` with its configured ability for the authenticated user. A denied ability throws `Illuminate\Auth\Access\AuthorizationException` (rendered as a 403 response in HTTP requests) and nothing is changed.
+
+| Action | Ability key | Gate arguments |
+|--------|-------------|----------------|
+| `saveDraft()` | `save_draft` | the model |
+| `publishDraft()` | `publish_draft` | the model, the draft to publish (the given one or the latest, `null` when there is none) |
+| `scheduleDraft()` | `publish_draft` | the model, the draft to schedule (the given one or the latest, `null` when there is none) |
+| `unscheduleDraft()` | `publish_draft` | the model, the given draft (`null` for all scheduled drafts) |
+| `restoreVersion()` | `restore_version` | the model, the version number |
+
+Because the model is the first argument, Laravel resolves the model policy, so the abilities map to policy methods:
+
+```php
+class PostPolicy
+{
+    public function saveDraft(User $user, Post $post): bool
+    {
+        return $user->id === $post->user_id;
+    }
+
+    public function publishDraft(User $user, Post $post, ?Draft $draft): bool
+    {
+        return $user->isEditor();
+    }
+
+    public function restoreVersion(User $user, Post $post, int $version): bool
+    {
+        return $user->isEditor();
+    }
+}
+```
+
+Without a policy method or a `Gate::define()` for the ability, the Gate denies it. Guests are denied unless the policy method accepts a nullable user.
+
+Notes:
+- the draft created by `restoreVersion()` and the automatic publication of `auto_publish` are part of the authorized action and are not checked again;
+- with `auto_save_draft`, the draft saved on each model save goes through `saveDraft()`, so the `save_draft` ability is checked and a denial aborts the model save;
+- `$userId` of `saveDraft()` only sets the draft creator; the ability is always checked for the authenticated user;
+- the publication of scheduled drafts runs without a user (command, job): the ability is checked when the draft is scheduled, not when it is published.
+
+### Scheduled publication
+
+A draft can be published automatically at a given date:
+
+1. run the migrations: `2026_11_20_000000_add_publish_at_to_drafts_table` adds the nullable, indexed `publish_at` column (republish the migrations with `php artisan vendor:publish --tag=laravel-draftable-migrations` if you copied them);
+2. schedule a draft with `$model->scheduleDraft($date, $draft)`;
+3. publish the due drafts with one of:
+   - `scheduled_publication.enabled` set to `true`: the package runs `draftable:publish-scheduled` every minute (the Laravel scheduler must be running);
+   - your own schedule: `Schedule::command('draftable:publish-scheduled')->everyFiveMinutes()->withoutOverlapping();`
+   - the queued job: `Schedule::job(new \Grazulex\LaravelDraftable\Jobs\PublishScheduledDrafts)->everyMinute();` or `PublishScheduledDrafts::dispatch();`
+
+A due draft is published as with `publishDraft()` (whole payload, draft marked as published, `DraftPublished` dispatched), then `ScheduledDraftPublished` is dispatched. The publication happens on the first run after the date, so its precision depends on the run frequency. `publish_at` is kept after the publication. A draft published manually before its date is not published again. Partial publication cannot be scheduled.
 
 ---
 
@@ -739,12 +935,14 @@ CREATE TABLE `drafts` (
   `version` bigint unsigned NOT NULL DEFAULT '1',
   `created_by` bigint unsigned NULL,
   `published_at` timestamp NULL DEFAULT NULL,
+  `publish_at` timestamp NULL DEFAULT NULL,
   `created_at` timestamp NULL DEFAULT NULL,
   `updated_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `drafts_draftable_type_draftable_id_index` (`draftable_type`,`draftable_id`),
   KEY `drafts_version_index` (`version`),
   KEY `drafts_published_at_index` (`published_at`),
+  KEY `drafts_publish_at_index` (`publish_at`),
   KEY `drafts_created_by_index` (`created_by`),
   UNIQUE KEY `drafts_draftable_version_unique` (`draftable_type`,`draftable_id`,`version`),
   CONSTRAINT `drafts_created_by_foreign` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`)
@@ -1114,7 +1312,14 @@ return [
     'events' => [
         'draft_created' => true,
         'draft_published' => true,
+        'draft_partially_published' => true,
+        'scheduled_draft_published' => true,
         'version_restored' => true,
+    ],
+
+    // Run "draftable:publish-scheduled" every minute through the scheduler
+    'scheduled_publication' => [
+        'enabled' => false,
     ],
 
     // Settings of the draftable:clear-old command
@@ -1122,6 +1327,16 @@ return [
         'enabled' => false,       // Schedule "draftable:clear-old --force" daily
         'days_to_keep' => 90,     // Default --days value
         'keep_published' => true, // Never delete published drafts
+    ],
+
+    // Gate abilities checked by saveDraft(), publishDraft() and restoreVersion()
+    'authorization' => [
+        'enabled' => false,
+        'abilities' => [
+            'save_draft' => 'saveDraft',
+            'publish_draft' => 'publishDraft',
+            'restore_version' => 'restoreVersion',
+        ],
     ],
 ];
 ```
@@ -1177,6 +1392,16 @@ draftable:clear-old
     {--days= : Delete drafts older than X days (defaults to cleanup.days_to_keep, 90)}
     {--dry-run : Show what would be deleted without deleting}
     {--force : Skip confirmation prompt}
+```
+
+### draftable:publish-scheduled
+
+Publish the drafts whose scheduled publication date (`publish_at`) is reached.
+
+```php
+// Command signature
+draftable:publish-scheduled
+    {--dry-run : Show the drafts that would be published without publishing them}
 ```
 
 ## 🔒 Draftable Interface

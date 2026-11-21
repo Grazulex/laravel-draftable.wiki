@@ -126,6 +126,7 @@ echo $draft->version;      // 3
 echo $draft->created_by;   // User ID who created it
 echo $draft->created_at;   // When it was created
 echo $draft->published_at; // When it was published (if ever)
+echo $draft->publish_at;   // When it is scheduled to be published (if scheduled)
 ```
 
 ## 🚀 Publishing Workflows
@@ -168,6 +169,24 @@ $draft->fresh()->isPublished();  // true
 ```
 
 The rest of the draft is left untouched: the draft keeps its full payload and stays unpublished, so it can still be reviewed, compared, restored or published later. It is marked as published only when the selected fields cover its whole payload. A partial publication dispatches `DraftPartiallyPublished` (with the list of published fields) instead of `DraftPublished`. Naming a field that is not in the draft payload, or passing an empty list, throws an `InvalidArgumentException`.
+
+### Scheduled Publishing
+
+Publish a draft automatically at a given date:
+
+```php
+$draft = $post->saveDraft(['title' => 'Monday announcement']);
+
+$post->scheduleDraft(Carbon::parse('2026-12-07 08:00'), $draft);
+
+$draft->fresh()->isScheduled(); // true
+$post->scheduledDrafts()->count(); // 1
+
+// Changed your mind?
+$post->unscheduleDraft($draft);
+```
+
+The date is stored in the draft's `publish_at` column. Due drafts are published by the `draftable:publish-scheduled` command, run every minute by the package when `scheduled_publication.enabled` is `true`, or by the `PublishScheduledDrafts` job (see [Commands](Commands)). The publication is a full `publishDraft()`: `DraftPublished` is dispatched, followed by `ScheduledDraftPublished`. With authorization enabled, `scheduleDraft()` and `unscheduleDraft()` check the `publish_draft` ability; the publication itself runs without a user.
 
 ### Auto-Publishing
 

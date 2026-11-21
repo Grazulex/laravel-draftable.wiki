@@ -9,6 +9,8 @@ Laravel Draftable includes powerful CLI commands for draft management, debugging
 | `draftable:list` | List and filter drafts | ✅ Yes |
 | `draftable:diff` | Compare draft versions | ✅ Yes |
 | `draftable:clear-old` | Clean up old drafts | ⚠️ With care |
+| `draftable:publish-scheduled` | Publish the drafts whose scheduled date is reached | ✅ Yes |
+
 ## 📝 draftable:list
 
 List drafts with powerful filtering and search capabilities.
@@ -318,6 +320,61 @@ read -p "Proceed with cleanup? (y/N): " -n 1 -r
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     php artisan draftable:clear-old --days=60 --force
 fi
+```
+
+## ⏰ draftable:publish-scheduled
+
+Publish every draft whose scheduled publication date is reached. Drafts are scheduled with `$model->scheduleDraft($date, $draft)` (see [API Reference](API-Reference#scheduled-publication)).
+
+### Usage
+
+```bash
+# Publish the due drafts
+php artisan draftable:publish-scheduled
+
+# List the due drafts without publishing them
+php artisan draftable:publish-scheduled --dry-run
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--dry-run` | Show the drafts that would be published (ID, model, version, scheduled date) without publishing them. |
+
+Each due draft is published as with `publishDraft()`, in the order of its scheduled date, and `DraftPublished` then `ScheduledDraftPublished` are dispatched. No ability is checked: authorization happens when the draft is scheduled. Drafts whose model no longer exists, or that fail with an exception (reported through the exception handler), are skipped and counted in a warning.
+
+### Example Output
+
+```bash
+$ php artisan draftable:publish-scheduled
+Published 3 scheduled drafts.
+
+$ php artisan draftable:publish-scheduled
+No scheduled drafts to publish.
+```
+
+### Scheduling
+
+Set `scheduled_publication.enabled` to `true` in `config/laravel-draftable.php`: the package then runs `draftable:publish-scheduled` every minute, without overlapping (the Laravel scheduler must be running with `php artisan schedule:run`).
+
+```php
+'scheduled_publication' => [
+    'enabled' => true,
+],
+```
+
+For another frequency, or to publish through the queue, leave it to `false` and schedule it yourself:
+
+```php
+// routes/console.php
+use Grazulex\LaravelDraftable\Jobs\PublishScheduledDrafts;
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('draftable:publish-scheduled')->everyFiveMinutes()->withoutOverlapping();
+
+// or, on a queue worker
+Schedule::job(new PublishScheduledDrafts)->everyMinute();
 ```
 
 ## 🔧 Command Integration

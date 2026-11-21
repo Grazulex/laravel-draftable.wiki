@@ -158,7 +158,21 @@ return [
     'events' => [
         'draft_created' => true,
         'draft_published' => true,
+        'draft_partially_published' => true,
+        'scheduled_draft_published' => true,
         'version_restored' => true,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Scheduled Publication
+    |--------------------------------------------------------------------------
+    |
+    | Publish scheduled drafts with "draftable:publish-scheduled".
+    |
+    */
+    'scheduled_publication' => [
+        'enabled' => false, // Schedule "draftable:publish-scheduled" every minute
     ],
 
     /*
@@ -174,6 +188,24 @@ return [
         'days_to_keep' => 90,     // Default value of the --days option
         'keep_published' => true, // Never delete published drafts
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Authorization
+    |--------------------------------------------------------------------------
+    |
+    | Gate abilities checked before saveDraft(), publishDraft() and
+    | restoreVersion(). Set an ability to null to skip its check.
+    |
+    */
+    'authorization' => [
+        'enabled' => false,
+        'abilities' => [
+            'save_draft' => 'saveDraft',
+            'publish_draft' => 'publishDraft',
+            'restore_version' => 'restoreVersion',
+        ],
+    ],
 ];
 ```
 
@@ -186,10 +218,17 @@ return [
 | `max_versions` | `10` | After each `saveDraft()`, only the latest N versions of the model are kept; older ones are deleted. `0` keeps every version. |
 | `events.draft_created` | `true` | Dispatch `DraftCreated`. |
 | `events.draft_published` | `true` | Dispatch `DraftPublished`. |
+| `events.draft_partially_published` | `true` | Dispatch `DraftPartiallyPublished`. |
+| `events.scheduled_draft_published` | `true` | Dispatch `ScheduledDraftPublished` when a scheduled draft is published. |
 | `events.version_restored` | `true` | Dispatch `VersionRestored`. |
+| `scheduled_publication.enabled` | `false` | Registers `draftable:publish-scheduled` in the Laravel scheduler, every minute and without overlapping, to publish the drafts scheduled with `scheduleDraft()`. The scheduler (`php artisan schedule:run`) must be running. |
 | `cleanup.enabled` | `false` | Registers `draftable:clear-old --force` in the Laravel scheduler, once a day. The scheduler (`php artisan schedule:run`) must be running. |
 | `cleanup.days_to_keep` | `90` | Default value of the `--days` option of `draftable:clear-old`. |
 | `cleanup.keep_published` | `true` | `draftable:clear-old` never deletes drafts that have been published. |
+| `authorization.enabled` | `false` | `saveDraft()`, `publishDraft()` and `restoreVersion()` check their ability through the Gate (model policy) for the authenticated user and throw `AuthorizationException` when denied. See [API Reference › Authorization](API-Reference#authorization). |
+| `authorization.abilities.save_draft` | `'saveDraft'` | Ability checked by `saveDraft()` (`null` = no check). |
+| `authorization.abilities.publish_draft` | `'publishDraft'` | Ability checked by `publishDraft()`, `scheduleDraft()` and `unscheduleDraft()` (`null` = no check). |
+| `authorization.abilities.restore_version` | `'restoreVersion'` | Ability checked by `restoreVersion()` (`null` = no check). |
 
 > ⚠️ `max_versions` defaults to `10`: models that already have more than 10 drafts lose their oldest versions the next time a draft is saved. Set it to `0` before upgrading if you want to keep the full history.
 
